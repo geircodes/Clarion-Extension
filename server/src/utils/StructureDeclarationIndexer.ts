@@ -53,7 +53,10 @@ const perfLogger = LoggerManager.getLogger('StructureDeclarationIndexer.Perf', '
 // v10: a labelled ITEMIZE with an empty prefix (`Label ITEMIZE,PRE` / `,PRE()`) names its
 // members `Label:Name` (they were bare), and a member already spelled `Pre:Name` is no
 // longer prefixed a second time.
-const DISK_CACHE_VERSION = 11; // #879 — sources decoded as the editor decodes them (names, line content)
+// v11 (#879): sources decoded as the editor decodes them (names, line content).
+// v12: scanSourceForProcedures closes a one-line `Inner GROUP(T) END` inside a CLASS. It
+// stayed open, so every procedure after that class was dropped from the cached `procs`.
+const DISK_CACHE_VERSION = 12;
 
 interface SdiDiskCacheEntry {
     mtimeMs: number;
@@ -554,8 +557,13 @@ export function scanSourceForProcedures(
         const typeMatch = TYPE_PATTERN.exec(t);
         if (typeMatch) {
             structureStack.push(typeMatch[2].toUpperCase());
-            // `Rec GROUP,PRE(R1).` — opens and closes on the same line.
-            let closes = countTrailingTerminators(t);
+            // Opens and closes on the same line: `Rec GROUP,PRE(R1).` or
+            // `Inner GROUP(PointType) END`. Counting only the period form left the
+            // END form open: the CLASS's own END then popped the GROUP, the CLASS
+            // stayed open to EOF, and every later procedure dropped out of the
+            // index. Same count as scanSourceForDeclarations.
+            const code = t.substring(typeMatch[0].length).replace(/'[^']*'/g, "''");
+            let closes = countTrailingTerminators(code) + (/\bEND\s*$/i.test(code) ? 1 : 0);
             while (closes-- > 0 && structureStack.length > 0) structureStack.pop();
             continue;
         }
